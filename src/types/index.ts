@@ -37,8 +37,18 @@ export type PieceType =
   | { Junqi: JunqiPieceType };
 
 export interface Piece {
-  piece_type: PieceType;
-  player: Player;
+  face_up: boolean;
+  player?: Player;
+  piece_type?: PieceType;
+}
+
+/** 兼容旧数据：未带 face_up 时视为明棋 */
+export function isPieceFaceUp(piece: Piece): boolean {
+  return piece.face_up !== false;
+}
+
+export function isHiddenPiece(piece: Piece): boolean {
+  return piece.face_up === false;
 }
 
 export interface Move {

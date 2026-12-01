@@ -12,6 +12,7 @@ use commands::{
     get_legal_moves,
     make_player_move,
     make_ai_move,
+    flip_junqi_piece,
     undo_move,
     restart_game,
 };
@@ -32,6 +33,7 @@ pub fn run() {
             get_legal_moves,
             make_player_move,
             make_ai_move,
+            flip_junqi_piece,
             undo_move,
             restart_game
         ])

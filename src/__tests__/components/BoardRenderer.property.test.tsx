@@ -18,6 +18,7 @@ const arbitraryPlayer = (): fc.Arbitrary<Player> =>
 // 生成器：生成象棋棋子
 const arbitraryXiangqiPiece = (): fc.Arbitrary<Piece> =>
   fc.record({
+    face_up: fc.constant(true),
     piece_type: fc.record({
       Xiangqi: fc.constantFrom(
         'General',
@@ -127,10 +128,12 @@ describe('BoardRenderer 属性测试', () => {
       const boardWithPieces: BoardState = {
         pieces: {
           '0,4': {
+            face_up: true,
             piece_type: { Xiangqi: 'General' },
             player: 'Red',
           },
           '9,4': {
+            face_up: true,
             piece_type: { Xiangqi: 'General' },
             player: 'Black',
           },
@@ -193,6 +196,7 @@ describe('BoardRenderer 属性测试', () => {
       const boardState: BoardState = {
         pieces: {
           '0,0': {
+            face_up: true,
             piece_type: { Xiangqi: 'Chariot' },
             player: 'Red',
           },
@@ -227,6 +231,7 @@ describe('BoardRenderer 属性测试', () => {
       const boardState: BoardState = {
         pieces: {
           '0,0': {
+            face_up: true,
             piece_type: { Xiangqi: 'Chariot' },
             player: 'Red',
           },
@@ -293,10 +298,12 @@ describe('BoardRenderer 属性测试', () => {
       const boardState: BoardState = {
         pieces: {
           '0,0': {
+            face_up: true,
             piece_type: { Xiangqi: 'Chariot' },
             player: 'Red',
           },
           '9,0': {
+            face_up: true,
             piece_type: { Xiangqi: 'Chariot' },
             player: 'Black',
           },
@@ -330,10 +337,12 @@ describe('BoardRenderer 属性测试', () => {
       const boardState: BoardState = {
         pieces: {
           '0,0': {
+            face_up: true,
             piece_type: { Xiangqi: 'General' },
             player: 'Red',
           },
           '0,1': {
+            face_up: true,
             piece_type: { Xiangqi: 'Advisor' },
             player: 'Red',
           },
@@ -361,10 +370,12 @@ describe('BoardRenderer 属性测试', () => {
       const boardState: BoardState = {
         pieces: {
           '9,0': {
+            face_up: true,
             piece_type: { Xiangqi: 'General' },
             player: 'Black',
           },
           '9,1': {
+            face_up: true,
             piece_type: { Xiangqi: 'Advisor' },
             player: 'Black',
           },

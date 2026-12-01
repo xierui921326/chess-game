@@ -26,6 +26,7 @@ lazy_static = "1.4"
 uuid = { version = "1.10", features = ["v4"] }
 chrono = "0.4"
 dirs = "5.0"
+rand = "0.8"
 
 [dev-dependencies]
 proptest = "1.5"

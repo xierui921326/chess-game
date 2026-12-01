@@ -10,7 +10,7 @@ import type {
   Player,
   Position,
 } from '../types';
-import { DIFFICULTY_LABELS, parseGameStatus } from '../types';
+import { DIFFICULTY_LABELS, isHiddenPiece, parseGameStatus } from '../types';
 import './GameBoard.css';
 
 interface GameBoardProps {
@@ -147,6 +147,40 @@ const GameBoard: React.FC<GameBoardProps> = ({
     }
   };
 
+  const attemptFlip = async (position: Position, current: GameState) => {
+    try {
+      setError(null);
+      const result = normalizeMoveResult(
+        await invoke<MoveResult>('flip_junqi_piece', {
+          gameId: current.game_id,
+          position,
+        }),
+      );
+
+      if (result.success) {
+        const next: GameState = {
+          game_id: current.game_id,
+          board_state: result.new_board_state,
+          game_status: result.game_status,
+        };
+        setGameState(next);
+        setSelectedPiece(null);
+        setLegalMoves([]);
+
+        if (isGameOver(result.game_status)) {
+          setIsPlayerTurn(false);
+          return;
+        }
+
+        setIsPlayerTurn(false);
+        await makeAIMove(next);
+      }
+    } catch (err) {
+      setError(`翻子失败: ${err}`);
+      console.error('Failed to flip piece:', err);
+    }
+  };
+
   const attemptMove = async (from: Position, to: Position, current: GameState) => {
     try {
       setError(null);
@@ -185,9 +219,35 @@ const GameBoard: React.FC<GameBoardProps> = ({
   const handleCellClick = async (position: Position) => {
     if (!gameState || !isPlayerTurn || resigned) return;
 
-    // 仅允许操作己方棋子
     const posKey = `${position.row},${position.col}`;
     const clickedPiece = gameState.board_state.pieces[posKey];
+
+    if (gameType === 'junqi') {
+      if (clickedPiece && isHiddenPiece(clickedPiece)) {
+        await attemptFlip(position, gameState);
+        return;
+      }
+
+      if (clickedPiece && clickedPiece.player === playerSide) {
+        if (
+          selectedPiece &&
+          selectedPiece.row === position.row &&
+          selectedPiece.col === position.col
+        ) {
+          setSelectedPiece(null);
+          setLegalMoves([]);
+        } else {
+          setSelectedPiece(position);
+          await fetchLegalMoves(position, gameState.game_id);
+        }
+        return;
+      }
+
+      if (selectedPiece) {
+        await attemptMove(selectedPiece, position, gameState);
+      }
+      return;
+    }
 
     if (clickedPiece && clickedPiece.player === playerSide) {
       if (
@@ -245,6 +305,11 @@ const GameBoard: React.FC<GameBoardProps> = ({
     const status = gameState.game_status;
     switch (status.type) {
       case 'Ongoing':
+        if (gameType === 'junqi') {
+          return isPlayerTurn
+            ? '轮到您：点击棋背翻子，或移动已翻开的己方棋子'
+            : 'AI 思考中...';
+        }
         return isPlayerTurn ? '轮到您' : 'AI 思考中...';
       case 'Check':
         return `${status.player === 'Red' ? '红方' : '黑方'}被将军！`;
@@ -313,26 +378,28 @@ const GameBoard: React.FC<GameBoardProps> = ({
         </div>
       </div>
 
-      {statusText ? (
-        <div className="game-status">
-          <p className={gameOver ? 'game-over' : ''}>{statusText}</p>
-        </div>
-      ) : null}
+      <div className="board-stage">
+        {statusText ? (
+          <div className="game-status">
+            <p className={gameOver ? 'game-over' : ''}>{statusText}</p>
+          </div>
+        ) : null}
 
-      {error ? (
-        <div className="game-error-banner" role="alert">
-          {error}
-        </div>
-      ) : null}
+        {error ? (
+          <div className="game-error-banner" role="alert">
+            {error}
+          </div>
+        ) : null}
 
-      <div className="board-area">
-        <BoardRenderer
-          boardState={gameState.board_state}
-          selectedPiece={selectedPiece}
-          legalMoves={legalMoves}
-          onCellClick={handleCellClick}
-          gameType={gameType}
-        />
+        <div className="board-area">
+          <BoardRenderer
+            boardState={gameState.board_state}
+            selectedPiece={selectedPiece}
+            legalMoves={legalMoves}
+            onCellClick={handleCellClick}
+            gameType={gameType}
+          />
+        </div>
       </div>
 
       <div className="game-controls">

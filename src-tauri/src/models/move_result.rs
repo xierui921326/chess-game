@@ -1,23 +1,22 @@
 // MoveResult 结构体 - 表示移动操作的结果
 use serde::{Deserialize, Serialize};
-use super::{BoardState, GameStatus, Piece};
+use super::{ClientBoardState, ClientPiece, GameStatus};
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MoveResult {
     pub success: bool,
-    pub new_board_state: BoardState,
+    pub new_board_state: ClientBoardState,
     pub game_status: GameStatus,
-    pub captured_piece: Option<Piece>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub captured_piece: Option<ClientPiece>,
 }
 
-#[allow(dead_code)]
 impl MoveResult {
     pub fn new(
         success: bool,
-        new_board_state: BoardState,
+        new_board_state: ClientBoardState,
         game_status: GameStatus,
-        captured_piece: Option<Piece>,
+        captured_piece: Option<ClientPiece>,
     ) -> Self {
         Self {
             success,

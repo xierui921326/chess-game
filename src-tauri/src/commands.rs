@@ -1,9 +1,9 @@
 // Tauri 命令模块
 // 包含所有前端可调用的 Rust 命令
 
-use crate::models::{BoardState, GameStatus, MoveResult, Position};
+use crate::models::{ClientBoardState, GameStatus, MoveResult, Position, Piece};
 use crate::game_session::{GAME_SESSION_MANAGER, GameType};
-use crate::game_engine::{GameEngine, GameError};
+use crate::game_engine::{GameEngine, GameError, JunqiEngine};
 use crate::ai::{AIEngine, Difficulty};
 use crate::error_logger::log_error;
 use serde::{Serialize, Deserialize};
@@ -12,8 +12,34 @@ use serde::{Serialize, Deserialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameStateResponse {
     pub game_id: String,
-    pub board_state: BoardState,
+    pub board_state: ClientBoardState,
     pub game_status: GameStatus,
+}
+
+fn xiangqi_response(game_id: &str, engine: &crate::game_engine::XiangqiEngine) -> GameStateResponse {
+    GameStateResponse {
+        game_id: game_id.to_string(),
+        board_state: ClientBoardState::from_xiangqi(engine.get_board_state()),
+        game_status: engine.get_game_status(),
+    }
+}
+
+fn junqi_response(game_id: &str, engine: &JunqiEngine) -> GameStateResponse {
+    GameStateResponse {
+        game_id: game_id.to_string(),
+        board_state: engine.client_board_state(),
+        game_status: engine.get_game_status(),
+    }
+}
+
+fn captured_to_client(piece: Option<Piece>, engine: &JunqiEngine, pos: Position) -> Option<crate::models::ClientPiece> {
+    piece.map(|p| {
+        if engine.is_revealed(pos) {
+            crate::models::ClientPiece::revealed(&p)
+        } else {
+            crate::models::ClientPiece::hidden()
+        }
+    })
 }
 
 /// 开始新游戏
@@ -57,20 +83,16 @@ pub fn start_new_game(
     // 获取初始游戏状态
     let game_id_clone = game_id.clone();
     GAME_SESSION_MANAGER.with_session(&game_id, |session| {
-        let (board_state, game_status) = match session {
+        let response = match session {
             crate::game_session::GameSession::Xiangqi(engine) => {
-                (engine.get_board_state().clone(), engine.get_game_status())
+                xiangqi_response(&game_id_clone, engine)
             }
             crate::game_session::GameSession::Junqi(engine) => {
-                (engine.get_board_state().clone(), engine.get_game_status())
+                junqi_response(&game_id_clone, engine)
             }
         };
 
-        Ok(GameStateResponse {
-            game_id: game_id_clone,
-            board_state,
-            game_status,
-        })
+        Ok(response)
     }).map_err(|e| {
         let error = GameError::IPCError { message: e };
         log_error(&error, None);
@@ -144,9 +166,9 @@ pub fn make_player_move(game_id: String, from: Position, to: Position) -> Result
                     })?;
                 Ok(MoveResult::new(
                     true,
-                    engine.get_board_state().clone(),
+                    ClientBoardState::from_xiangqi(engine.get_board_state()),
                     engine.get_game_status(),
-                    captured,
+                    captured.map(|p| crate::models::ClientPiece::revealed(&p)),
                 ))
             }
             crate::game_session::GameSession::Junqi(engine) => {
@@ -159,9 +181,9 @@ pub fn make_player_move(game_id: String, from: Position, to: Position) -> Result
                     })?;
                 Ok(MoveResult::new(
                     true,
-                    engine.get_board_state().clone(),
+                    engine.client_board_state(),
                     engine.get_game_status(),
-                    captured,
+                    captured_to_client(captured, engine, to),
                 ))
             }
         }
@@ -212,40 +234,78 @@ pub fn make_ai_move(game_id: String) -> Result<MoveResult, String> {
                 
                 Ok(MoveResult::new(
                     true,
-                    engine.get_board_state().clone(),
+                    ClientBoardState::from_xiangqi(engine.get_board_state()),
                     engine.get_game_status(),
-                    captured,
+                    captured.map(|p| crate::models::ClientPiece::revealed(&p)),
                 ))
             }
             crate::game_session::GameSession::Junqi(engine) => {
                 let ai = AIEngine::new(difficulty);
-                
-                // 计算最优走法
-                let best_move = ai.calculate_best_move(engine)
-                    .ok_or_else(|| {
-                        let error = GameError::AIError {
-                            message: "AI 无法找到合法走法".to_string(),
-                        };
-                        log_error(&error, Some(engine.get_board_state()));
-                        error.user_message()
-                    })?;
-                
-                // 执行走法
-                let board_state = engine.get_board_state().clone();
-                let captured = board_state.pieces.get(&best_move.to).cloned();
-                engine.make_move(best_move.from, best_move.to)
-                    .map_err(|e| {
-                        log_error(&e, Some(&board_state));
+
+                if let Some(best_move) = ai.calculate_best_move(engine) {
+                    let board_state = engine.get_board_state().clone();
+                    let captured = board_state.pieces.get(&best_move.to).cloned();
+                    engine.make_move(best_move.from, best_move.to)
+                        .map_err(|e| {
+                            log_error(&e, Some(&board_state));
+                            e.user_message()
+                        })?;
+
+                    return Ok(MoveResult::new(
+                        true,
+                        engine.client_board_state(),
+                        engine.get_game_status(),
+                        captured_to_client(captured, engine, best_move.to),
+                    ));
+                }
+
+                if let Some(flip_pos) = engine.pick_flip_position() {
+                    engine.flip_piece(flip_pos).map_err(|e| {
+                        log_error(&e, Some(engine.get_board_state()));
                         e.user_message()
                     })?;
-                
+
+                    return Ok(MoveResult::new(
+                        true,
+                        engine.client_board_state(),
+                        engine.get_game_status(),
+                        None,
+                    ));
+                }
+
+                let error = GameError::AIError {
+                    message: "AI 无法找到合法走法".to_string(),
+                };
+                log_error(&error, Some(engine.get_board_state()));
+                Err(error.user_message())
+            }
+        }
+    }).map_err(|e| {
+        let error = GameError::IPCError { message: e };
+        log_error(&error, None);
+        error.user_message()
+    })
+}
+
+/// 军棋翻子
+#[tauri::command]
+pub fn flip_junqi_piece(game_id: String, position: Position) -> Result<MoveResult, String> {
+    GAME_SESSION_MANAGER.with_session_mut(&game_id, |session| {
+        match session {
+            crate::game_session::GameSession::Junqi(engine) => {
+                let board_state = engine.get_board_state().clone();
+                engine.flip_piece(position).map_err(|e| {
+                    log_error(&e, Some(&board_state));
+                    e.user_message()
+                })?;
                 Ok(MoveResult::new(
                     true,
-                    engine.get_board_state().clone(),
+                    engine.client_board_state(),
                     engine.get_game_status(),
-                    captured,
+                    None,
                 ))
             }
+            _ => Err("只有军棋对局可以翻子".to_string()),
         }
     }).map_err(|e| {
         let error = GameError::IPCError { message: e };
@@ -273,11 +333,7 @@ pub fn undo_move(game_id: String) -> Result<GameStateResponse, String> {
                         log_error(&e, Some(&board_state));
                         e.user_message()
                     })?;
-                Ok(GameStateResponse {
-                    game_id: game_id.clone(),
-                    board_state: engine.get_board_state().clone(),
-                    game_status: engine.get_game_status(),
-                })
+                Ok(xiangqi_response(&game_id, engine))
             }
             crate::game_session::GameSession::Junqi(engine) => {
                 let board_state = engine.get_board_state().clone();
@@ -286,11 +342,7 @@ pub fn undo_move(game_id: String) -> Result<GameStateResponse, String> {
                         log_error(&e, Some(&board_state));
                         e.user_message()
                     })?;
-                Ok(GameStateResponse {
-                    game_id: game_id.clone(),
-                    board_state: engine.get_board_state().clone(),
-                    game_status: engine.get_game_status(),
-                })
+                Ok(junqi_response(&game_id, engine))
             }
         }
     }).map_err(|e| {
@@ -315,20 +367,11 @@ pub fn restart_game(game_id: String) -> Result<GameStateResponse, String> {
             crate::game_session::GameSession::Xiangqi(engine) => {
                 // 创建新的象棋引擎
                 *engine = crate::game_engine::XiangqiEngine::new_game();
-                Ok(GameStateResponse {
-                    game_id: game_id.clone(),
-                    board_state: engine.get_board_state().clone(),
-                    game_status: engine.get_game_status(),
-                })
+                Ok(xiangqi_response(&game_id, engine))
             }
             crate::game_session::GameSession::Junqi(engine) => {
-                // 创建新的军棋引擎
                 *engine = crate::game_engine::JunqiEngine::new_game();
-                Ok(GameStateResponse {
-                    game_id: game_id.clone(),
-                    board_state: engine.get_board_state().clone(),
-                    game_status: engine.get_game_status(),
-                })
+                Ok(junqi_response(&game_id, engine))
             }
         }
     }).map_err(|e| {
@@ -463,8 +506,8 @@ mod tests {
         let board_state = &move_result.new_board_state;
         
         // 验证马已经移动到新位置
-        assert!(board_state.pieces.contains_key(&Position { row: 7, col: 2 }));
-        assert!(!board_state.pieces.contains_key(&Position { row: 9, col: 1 }));
+        assert!(move_result.new_board_state.pieces.contains_key("7,2"));
+        assert!(!move_result.new_board_state.pieces.contains_key("9,1"));
         
         // 验证轮到黑方
         assert_eq!(board_state.current_player, Player::Black);
@@ -506,8 +549,8 @@ mod tests {
         let board_state = &response.board_state;
         
         // 验证马回到原位置
-        assert!(board_state.pieces.contains_key(&Position { row: 9, col: 1 }));
-        assert!(!board_state.pieces.contains_key(&Position { row: 7, col: 2 }));
+        assert!(response.board_state.pieces.contains_key("9,1"));
+        assert!(!response.board_state.pieces.contains_key("7,2"));
         
         // 验证轮到红方
         assert_eq!(board_state.current_player, Player::Red);
@@ -544,8 +587,8 @@ mod tests {
         let board_state = &response.board_state;
         
         // 验证棋盘恢复到初始状态
-        assert!(board_state.pieces.contains_key(&Position { row: 9, col: 1 }));
-        assert!(!board_state.pieces.contains_key(&Position { row: 7, col: 2 }));
+        assert!(response.board_state.pieces.contains_key("9,1"));
+        assert!(!response.board_state.pieces.contains_key("7,2"));
         
         // 验证轮到红方
         assert_eq!(board_state.current_player, Player::Red);
@@ -583,41 +626,129 @@ mod tests {
 
     #[test]
     fn test_get_legal_moves_junqi() {
-        // 创建军棋游戏
         let game_id = start_new_game("junqi".to_string(), None).unwrap().game_id;
-        
-        // 获取红方某个棋子的合法走法（位置 (7, 0) 是红方连长）
-        let result = get_legal_moves(game_id.clone(), Position { row: 7, col: 0 });
+
+        // 翻棋开局：未翻开的棋子没有合法走法
+        let hidden_pos = GAME_SESSION_MANAGER
+            .with_session(&game_id, |session| {
+                match session {
+                    crate::game_session::GameSession::Junqi(engine) => {
+                        Ok(engine.unrevealed_positions().into_iter().next().unwrap())
+                    }
+                    _ => Err("wrong type".to_string()),
+                }
+            })
+            .unwrap();
+
+        let result = get_legal_moves(game_id.clone(), hidden_pos);
         assert!(result.is_ok());
-        
-        // 军棋初始位置的棋子应该有合法走法
-        let moves = result.unwrap();
+        assert!(result.unwrap().is_empty());
+
+        // 翻开后若是当前玩家棋子，应有走法（军旗/地雷除外）
+        flip_junqi_piece(game_id.clone(), hidden_pos).unwrap();
+        undo_move(game_id.clone()).unwrap();
+
+        GAME_SESSION_MANAGER
+            .with_session_mut(&game_id, |session| {
+                if let crate::game_session::GameSession::Junqi(engine) = session {
+                    engine.reveal_all_for_test();
+                }
+                Ok(())
+            })
+            .unwrap();
+
+        let movable = GAME_SESSION_MANAGER
+            .with_session(&game_id, |session| {
+                match session {
+                    crate::game_session::GameSession::Junqi(engine) => {
+                        for (pos, piece) in engine.get_board_state().pieces.iter() {
+                            if piece.player == Player::Red {
+                                if let crate::models::PieceType::Junqi(
+                                    crate::models::JunqiPiece::Flag
+                                    | crate::models::JunqiPiece::Landmine,
+                                ) = piece.piece_type
+                                {
+                                    continue;
+                                }
+                                let moves = engine.get_legal_moves(*pos);
+                                if !moves.is_empty() {
+                                    return Ok(*pos);
+                                }
+                            }
+                        }
+                        Err("no movable".to_string())
+                    }
+                    _ => Err("wrong type".to_string()),
+                }
+            })
+            .unwrap();
+
+        let moves = get_legal_moves(game_id.clone(), movable).unwrap();
         assert!(!moves.is_empty());
     }
 
     #[test]
-    fn test_make_player_move_junqi() {
-        // 创建军棋游戏
-        let game_id = start_new_game("junqi".to_string(), None).unwrap().game_id;
-        
-        // 获取合法走法（位置 (7, 0) 是红方连长）
-        let legal_moves = get_legal_moves(game_id.clone(), Position { row: 7, col: 0 }).unwrap();
-        
-        if !legal_moves.is_empty() {
-            // 执行第一个合法走法
-            let result = make_player_move(
-                game_id.clone(),
-                Position { row: 7, col: 0 },
-                legal_moves[0]
-            );
-            
-            assert!(result.is_ok());
-            let move_result = result.unwrap();
-            let board_state = &move_result.new_board_state;
-            
-            // 验证轮到黑方
-            assert_eq!(board_state.current_player, Player::Black);
+    fn test_junqi_starts_with_hidden_pieces() {
+        let response = start_new_game("junqi".to_string(), None).unwrap();
+        for piece in response.board_state.pieces.values() {
+            assert!(!piece.face_up);
         }
+    }
+
+    #[test]
+    fn test_flip_junqi_piece() {
+        let game_id = start_new_game("junqi".to_string(), None).unwrap().game_id;
+        let pos = GAME_SESSION_MANAGER
+            .with_session(&game_id, |session| {
+                match session {
+                    crate::game_session::GameSession::Junqi(engine) => {
+                        Ok(engine.unrevealed_positions().into_iter().next().unwrap())
+                    }
+                    _ => Err("wrong type".to_string()),
+                }
+            })
+            .unwrap();
+
+        let result = flip_junqi_piece(game_id.clone(), pos).unwrap();
+        assert!(result.success);
+        assert!(result.new_board_state.pieces.get(&format!("{},{}", pos.row, pos.col)).unwrap().face_up);
+        assert_eq!(result.new_board_state.current_player, Player::Black);
+    }
+
+    #[test]
+    fn test_make_player_move_junqi() {
+        let game_id = start_new_game("junqi".to_string(), None).unwrap().game_id;
+
+        let (from, to) = GAME_SESSION_MANAGER
+            .with_session_mut(&game_id, |session| {
+                match session {
+                    crate::game_session::GameSession::Junqi(engine) => {
+                        engine.reveal_all_for_test();
+                        for (pos, piece) in engine.get_board_state().pieces.iter() {
+                            if piece.player == Player::Red {
+                                if let crate::models::PieceType::Junqi(
+                                    crate::models::JunqiPiece::Flag
+                                    | crate::models::JunqiPiece::Landmine,
+                                ) = piece.piece_type
+                                {
+                                    continue;
+                                }
+                                let moves = engine.get_legal_moves(*pos);
+                                if !moves.is_empty() {
+                                    return Ok((*pos, moves[0]));
+                                }
+                            }
+                        }
+                        Err("no move".to_string())
+                    }
+                    _ => Err("wrong type".to_string()),
+                }
+            })
+            .unwrap();
+
+        let result = make_player_move(game_id.clone(), from, to);
+        assert!(result.is_ok());
+        assert_eq!(result.unwrap().new_board_state.current_player, Player::Black);
     }
 
     #[test]

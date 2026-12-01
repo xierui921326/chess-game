@@ -23,6 +23,7 @@ describe('GameBoard 属性测试', () => {
         board_state: {
           pieces: {
             '0,0': {
+              face_up: true,
               piece_type: { Xiangqi: 'Chariot' },
               player: 'Red',
             },
@@ -60,6 +61,7 @@ describe('GameBoard 属性测试', () => {
         board_state: {
           pieces: {
             '0,0': {
+              face_up: true,
               piece_type: { Xiangqi: 'Chariot' },
               player: 'Red',
             },
@@ -134,6 +136,7 @@ describe('GameBoard 属性测试', () => {
         board_state: {
           pieces: {
             '0,0': {
+              face_up: true,
               piece_type: { Xiangqi: 'Chariot' },
               player: 'Red',
             },
@@ -166,6 +169,7 @@ describe('GameBoard 属性测试', () => {
         board_state: {
           pieces: {
             '0,0': {
+              face_up: true,
               piece_type: { Xiangqi: 'Chariot' },
               player: 'Red',
             },

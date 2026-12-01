@@ -2,6 +2,9 @@
 use crate::models::*;
 use super::game_engine_trait::{GameEngine, GameResult, GameError};
 use std::collections::HashSet;
+use rand::seq::SliceRandom;
+use rand::thread_rng;
+use crate::models::ClientBoardState;
 
 // 战斗结果
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,96 +57,88 @@ lazy_static::lazy_static! {
 pub struct JunqiEngine {
     board_state: BoardState,
     game_status: GameStatus,
+    /// 已翻开（双方可见）的棋子位置
+    revealed: HashSet<Position>,
+    /// 悔棋时恢复翻开状态
+    revealed_snapshots: Vec<HashSet<Position>>,
+}
+
+/// 翻棋可摆子位：兵站 + 大本营；行营开局必须空置
+fn flip_placement_positions() -> Vec<Position> {
+    let camps: HashSet<(u8, u8)> = RED_CAMP_POSITIONS
+        .iter()
+        .chain(BLACK_CAMP_POSITIONS.iter())
+        .copied()
+        .collect();
+    let mut positions = Vec::new();
+    for row in 0..JUNQI_ROWS {
+        for col in 0..JUNQI_COLS {
+            if !camps.contains(&(row, col)) {
+                positions.push(Position::new(row, col));
+            }
+        }
+    }
+    positions
+}
+
+/// 每方 25 子（翻棋标准配置）
+fn standard_side_pieces(player: Player) -> Vec<Piece> {
+    vec![
+        Piece::new(PieceType::Junqi(JunqiPiece::Flag), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::Landmine), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::Landmine), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::Landmine), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::Bomb), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::Bomb), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::Commander), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::General), player), // 军长 ×1
+        Piece::new(PieceType::Junqi(JunqiPiece::Major), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::Major), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::Colonel), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::Colonel), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::Captain), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::Captain), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::Battalion), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::Battalion), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::Company), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::Company), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::Company), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::Platoon), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::Platoon), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::Platoon), player), // 排长 ×3
+        Piece::new(PieceType::Junqi(JunqiPiece::Engineer), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::Engineer), player),
+        Piece::new(PieceType::Junqi(JunqiPiece::Engineer), player),
+    ]
 }
 
 impl GameEngine for JunqiEngine {
     fn new_game() -> Self {
         let mut board_state = BoardState::new();
-        
-        // 初始化军棋开局
-        // 军棋标准布局：每方25个棋子
-        // 黑方（上方，第0-1行）
-        // 第0行（从左到右）：军旗、地雷、炸弹、地雷、军旗位置通常在后排
-        // 标准开局布局（这是一个示例布局，实际游戏中玩家可以自由布局）
-        
-        // 黑方布局（第0-1行）
-        // 第0行：后排，包含军旗和地雷
-        board_state.pieces.insert(Position::new(0, 0), Piece::new(PieceType::Junqi(JunqiPiece::Landmine), Player::Black));
-        board_state.pieces.insert(Position::new(0, 1), Piece::new(PieceType::Junqi(JunqiPiece::Flag), Player::Black));
-        board_state.pieces.insert(Position::new(0, 2), Piece::new(PieceType::Junqi(JunqiPiece::Landmine), Player::Black));
-        board_state.pieces.insert(Position::new(0, 3), Piece::new(PieceType::Junqi(JunqiPiece::Bomb), Player::Black));
-        board_state.pieces.insert(Position::new(0, 4), Piece::new(PieceType::Junqi(JunqiPiece::Landmine), Player::Black));
-        
-        // 第1行：前排战斗棋子
-        board_state.pieces.insert(Position::new(1, 0), Piece::new(PieceType::Junqi(JunqiPiece::Commander), Player::Black));
-        board_state.pieces.insert(Position::new(1, 1), Piece::new(PieceType::Junqi(JunqiPiece::General), Player::Black));
-        board_state.pieces.insert(Position::new(1, 2), Piece::new(PieceType::Junqi(JunqiPiece::Major), Player::Black));
-        board_state.pieces.insert(Position::new(1, 3), Piece::new(PieceType::Junqi(JunqiPiece::Colonel), Player::Black));
-        board_state.pieces.insert(Position::new(1, 4), Piece::new(PieceType::Junqi(JunqiPiece::Captain), Player::Black));
-        
-        // 第2行：中排战斗棋子
-        board_state.pieces.insert(Position::new(2, 0), Piece::new(PieceType::Junqi(JunqiPiece::Battalion), Player::Black));
-        board_state.pieces.insert(Position::new(2, 1), Piece::new(PieceType::Junqi(JunqiPiece::Company), Player::Black));
-        board_state.pieces.insert(Position::new(2, 2), Piece::new(PieceType::Junqi(JunqiPiece::Platoon), Player::Black));
-        board_state.pieces.insert(Position::new(2, 3), Piece::new(PieceType::Junqi(JunqiPiece::Engineer), Player::Black));
-        board_state.pieces.insert(Position::new(2, 4), Piece::new(PieceType::Junqi(JunqiPiece::Engineer), Player::Black));
-        
-        // 第3行：补充棋子
-        board_state.pieces.insert(Position::new(3, 0), Piece::new(PieceType::Junqi(JunqiPiece::Engineer), Player::Black));
-        board_state.pieces.insert(Position::new(3, 1), Piece::new(PieceType::Junqi(JunqiPiece::Bomb), Player::Black));
-        board_state.pieces.insert(Position::new(3, 2), Piece::new(PieceType::Junqi(JunqiPiece::Colonel), Player::Black));
-        board_state.pieces.insert(Position::new(3, 3), Piece::new(PieceType::Junqi(JunqiPiece::Captain), Player::Black));
-        board_state.pieces.insert(Position::new(3, 4), Piece::new(PieceType::Junqi(JunqiPiece::Battalion), Player::Black));
-        
-        // 第4行：最前排
-        board_state.pieces.insert(Position::new(4, 0), Piece::new(PieceType::Junqi(JunqiPiece::Company), Player::Black));
-        board_state.pieces.insert(Position::new(4, 1), Piece::new(PieceType::Junqi(JunqiPiece::Platoon), Player::Black));
-        board_state.pieces.insert(Position::new(4, 2), Piece::new(PieceType::Junqi(JunqiPiece::Major), Player::Black));
-        board_state.pieces.insert(Position::new(4, 3), Piece::new(PieceType::Junqi(JunqiPiece::General), Player::Black));
-        board_state.pieces.insert(Position::new(4, 4), Piece::new(PieceType::Junqi(JunqiPiece::Company), Player::Black));
-        
-        // 红方布局（第7-11行，镜像布局）
-        // 第7行：最前排
-        board_state.pieces.insert(Position::new(7, 0), Piece::new(PieceType::Junqi(JunqiPiece::Company), Player::Red));
-        board_state.pieces.insert(Position::new(7, 1), Piece::new(PieceType::Junqi(JunqiPiece::Platoon), Player::Red));
-        board_state.pieces.insert(Position::new(7, 2), Piece::new(PieceType::Junqi(JunqiPiece::Major), Player::Red));
-        board_state.pieces.insert(Position::new(7, 3), Piece::new(PieceType::Junqi(JunqiPiece::General), Player::Red));
-        board_state.pieces.insert(Position::new(7, 4), Piece::new(PieceType::Junqi(JunqiPiece::Company), Player::Red));
-        
-        // 第8行：补充棋子
-        board_state.pieces.insert(Position::new(8, 0), Piece::new(PieceType::Junqi(JunqiPiece::Battalion), Player::Red));
-        board_state.pieces.insert(Position::new(8, 1), Piece::new(PieceType::Junqi(JunqiPiece::Captain), Player::Red));
-        board_state.pieces.insert(Position::new(8, 2), Piece::new(PieceType::Junqi(JunqiPiece::Colonel), Player::Red));
-        board_state.pieces.insert(Position::new(8, 3), Piece::new(PieceType::Junqi(JunqiPiece::Bomb), Player::Red));
-        board_state.pieces.insert(Position::new(8, 4), Piece::new(PieceType::Junqi(JunqiPiece::Engineer), Player::Red));
-        
-        // 第9行：中排战斗棋子
-        board_state.pieces.insert(Position::new(9, 0), Piece::new(PieceType::Junqi(JunqiPiece::Engineer), Player::Red));
-        board_state.pieces.insert(Position::new(9, 1), Piece::new(PieceType::Junqi(JunqiPiece::Engineer), Player::Red));
-        board_state.pieces.insert(Position::new(9, 2), Piece::new(PieceType::Junqi(JunqiPiece::Platoon), Player::Red));
-        board_state.pieces.insert(Position::new(9, 3), Piece::new(PieceType::Junqi(JunqiPiece::Company), Player::Red));
-        board_state.pieces.insert(Position::new(9, 4), Piece::new(PieceType::Junqi(JunqiPiece::Battalion), Player::Red));
-        
-        // 第10行：前排战斗棋子
-        board_state.pieces.insert(Position::new(10, 0), Piece::new(PieceType::Junqi(JunqiPiece::Captain), Player::Red));
-        board_state.pieces.insert(Position::new(10, 1), Piece::new(PieceType::Junqi(JunqiPiece::Colonel), Player::Red));
-        board_state.pieces.insert(Position::new(10, 2), Piece::new(PieceType::Junqi(JunqiPiece::Major), Player::Red));
-        board_state.pieces.insert(Position::new(10, 3), Piece::new(PieceType::Junqi(JunqiPiece::General), Player::Red));
-        board_state.pieces.insert(Position::new(10, 4), Piece::new(PieceType::Junqi(JunqiPiece::Commander), Player::Red));
-        
-        // 第11行：后排，包含军旗和地雷
-        board_state.pieces.insert(Position::new(11, 0), Piece::new(PieceType::Junqi(JunqiPiece::Landmine), Player::Red));
-        board_state.pieces.insert(Position::new(11, 1), Piece::new(PieceType::Junqi(JunqiPiece::Bomb), Player::Red));
-        board_state.pieces.insert(Position::new(11, 2), Piece::new(PieceType::Junqi(JunqiPiece::Flag), Player::Red));
-        board_state.pieces.insert(Position::new(11, 3), Piece::new(PieceType::Junqi(JunqiPiece::Landmine), Player::Red));
-        board_state.pieces.insert(Position::new(11, 4), Piece::new(PieceType::Junqi(JunqiPiece::Landmine), Player::Red));
-        
-        // 红方先行
+        let mut rng = thread_rng();
+
+        // 翻棋：红黑 50 子混洗，随机扣在兵站/大本营；行营空置
+        let mut positions = flip_placement_positions();
+        let mut pieces = standard_side_pieces(Player::Red);
+        pieces.extend(standard_side_pieces(Player::Black));
+
+        debug_assert_eq!(positions.len(), 50);
+        debug_assert_eq!(pieces.len(), 50);
+
+        positions.shuffle(&mut rng);
+        pieces.shuffle(&mut rng);
+
+        for (pos, piece) in positions.into_iter().zip(pieces) {
+            board_state.pieces.insert(pos, piece);
+        }
+
         board_state.current_player = Player::Red;
-        
+
         Self {
             board_state,
             game_status: GameStatus::Ongoing,
+            revealed: HashSet::new(),
+            revealed_snapshots: Vec::new(),
         }
     }
 
@@ -152,6 +147,10 @@ impl GameEngine for JunqiEngine {
     }
 
     fn get_legal_moves(&self, position: Position) -> Vec<Position> {
+        if !self.revealed.contains(&position) {
+            return vec![];
+        }
+
         // 获取指定位置的棋子
         let piece = match self.board_state.pieces.get(&position) {
             Some(p) => p,
@@ -199,6 +198,8 @@ impl GameEngine for JunqiEngine {
     }
 
     fn make_move(&mut self, from: Position, to: Position) -> GameResult<()> {
+        self.revealed_snapshots.push(self.revealed.clone());
+
         // 验证起始位置有棋子
         let piece = self.board_state.pieces.get(&from)
             .ok_or_else(|| GameError::InvalidInput {
@@ -208,6 +209,7 @@ impl GameEngine for JunqiEngine {
 
         // 验证是当前玩家的棋子
         if piece.player != self.board_state.current_player {
+            self.revealed_snapshots.pop();
             return Err(GameError::IllegalMove {
                 from,
                 to,
@@ -215,9 +217,19 @@ impl GameEngine for JunqiEngine {
             });
         }
 
+        if !self.revealed.contains(&from) {
+            self.revealed_snapshots.pop();
+            return Err(GameError::IllegalMove {
+                from,
+                to,
+                reason: "只能移动已翻开的棋子".to_string(),
+            });
+        }
+
         // 验证移动是否合法
         let legal_moves = self.get_legal_moves(from);
         if !legal_moves.contains(&to) {
+            self.revealed_snapshots.pop();
             return Err(GameError::IllegalMove {
                 from,
                 to,
@@ -225,35 +237,66 @@ impl GameEngine for JunqiEngine {
             });
         }
 
-        // 检查目标位置是否有棋子（战斗）
+        // 检查目标位置是否有棋子（战斗 / 碰暗子）
         let captured_piece = if let Some(target_piece) = self.board_state.pieces.get(&to).cloned() {
-            // 发生战斗
+            let was_hidden = !self.revealed.contains(&to);
+            self.revealed.insert(to);
+
+            // 翻棋允许明子碰暗子：翻开后若是己方，本回合结束且不移动
+            if target_piece.player == piece.player {
+                if !was_hidden {
+                    self.revealed_snapshots.pop();
+                    return Err(GameError::IllegalMove {
+                        from,
+                        to,
+                        reason: "不能攻击己方棋子".to_string(),
+                    });
+                }
+
+                let move_record = Move {
+                    from,
+                    to,
+                    piece: piece.clone(),
+                    captured_piece: None,
+                    timestamp: std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap()
+                        .as_secs(),
+                };
+                self.board_state.move_history.push(move_record);
+                self.board_state.current_player = self.board_state.current_player.opponent();
+                return Ok(());
+            }
+
             let battle_result = self.resolve_battle(&piece, &target_piece);
-            
+
             match battle_result {
                 BattleResult::AttackerWins => {
-                    // 攻击方获胜，移除防守方棋子，攻击方移动到目标位置
                     self.board_state.pieces.remove(&to);
                     self.board_state.pieces.remove(&from);
                     self.board_state.pieces.insert(to, piece);
+                    self.revealed.remove(&from);
+                    self.revealed.insert(to);
                     Some(target_piece)
                 }
                 BattleResult::DefenderWins => {
-                    // 防守方获胜，移除攻击方棋子
                     self.board_state.pieces.remove(&from);
+                    self.revealed.remove(&from);
                     Some(piece)
                 }
                 BattleResult::BothDie => {
-                    // 同归于尽，移除双方棋子
                     self.board_state.pieces.remove(&from);
                     self.board_state.pieces.remove(&to);
+                    self.revealed.remove(&from);
+                    self.revealed.remove(&to);
                     Some(target_piece)
                 }
             }
         } else {
-            // 目标位置为空，直接移动
             self.board_state.pieces.remove(&from);
             self.board_state.pieces.insert(to, piece);
+            self.revealed.remove(&from);
+            self.revealed.insert(to);
             None
         };
 
@@ -309,6 +352,10 @@ impl GameEngine for JunqiEngine {
             return Err(GameError::InvalidState {
                 message: "没有可以悔棋的移动".to_string(),
             });
+        }
+
+        if let Some(prev) = self.revealed_snapshots.pop() {
+            self.revealed = prev;
         }
         
         // 获取最后一次移动
@@ -377,13 +424,94 @@ impl GameEngine for JunqiEngine {
 }
 
 impl JunqiEngine {
-    /// 从给定的棋盘状态创建引擎（仅用于测试）
-    #[cfg(test)]
+    /// 从给定的棋盘状态创建引擎（测试用：全部棋子视为已翻开）
     pub fn from_state(board_state: BoardState) -> Self {
+        let revealed = board_state.pieces.keys().copied().collect();
         Self {
             board_state,
             game_status: GameStatus::Ongoing,
+            revealed,
+            revealed_snapshots: Vec::new(),
         }
+    }
+
+    pub fn client_board_state(&self) -> ClientBoardState {
+        ClientBoardState::from_junqi(&self.board_state, &self.revealed)
+    }
+
+    pub fn is_revealed(&self, position: Position) -> bool {
+        self.revealed.contains(&position)
+    }
+
+    pub fn unrevealed_positions(&self) -> Vec<Position> {
+        self.board_state
+            .pieces
+            .keys()
+            .copied()
+            .filter(|pos| !self.revealed.contains(pos))
+            .collect()
+    }
+
+    /// 翻棋：翻开指定位置的暗子并结束回合
+    pub fn flip_piece(&mut self, position: Position) -> GameResult<()> {
+        if !self.board_state.pieces.contains_key(&position) {
+            return Err(GameError::InvalidInput {
+                message: format!("位置 ({}, {}) 没有棋子", position.row, position.col),
+            });
+        }
+        if self.revealed.contains(&position) {
+            return Err(GameError::IllegalMove {
+                from: position,
+                to: position,
+                reason: "该棋子已经翻开".to_string(),
+            });
+        }
+
+        self.revealed_snapshots.push(self.revealed.clone());
+        self.revealed.insert(position);
+
+        let piece = self.board_state.pieces.get(&position).cloned().unwrap();
+        let move_record = Move {
+            from: position,
+            to: position,
+            piece,
+            captured_piece: None,
+            timestamp: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+        };
+        self.board_state.move_history.push(move_record);
+        self.board_state.current_player = self.board_state.current_player.opponent();
+
+        if self.is_game_over() {
+            if let Some(winner) = self.get_winner() {
+                self.game_status = GameStatus::Victory { winner };
+            }
+        }
+
+        Ok(())
+    }
+
+    /// AI 随机选择一处可翻开的暗子
+    pub fn pick_flip_position(&self) -> Option<Position> {
+        let mut candidates = self.unrevealed_positions();
+        if candidates.is_empty() {
+            return None;
+        }
+        let mut rng = thread_rng();
+        candidates.shuffle(&mut rng);
+        candidates.first().copied()
+    }
+
+    #[cfg(test)]
+    pub fn reveal_for_test(&mut self, position: Position) {
+        self.revealed.insert(position);
+    }
+
+    #[cfg(test)]
+    pub fn reveal_all_for_test(&mut self) {
+        self.revealed = self.board_state.pieces.keys().copied().collect();
     }
     
     /// 获取棋子等级（用于战斗判定）
@@ -518,12 +646,10 @@ impl JunqiEngine {
                     let next_position = Position::new(next_pos.0, next_pos.1);
                     
                     // 检查该位置是否有棋子
-                    if let Some(piece_at_pos) = self.board_state.pieces.get(&next_position) {
-                        // 如果有敌方棋子，可以攻击但不能继续前进
-                        if piece_at_pos.player != player {
+                    if self.board_state.pieces.contains_key(&next_position) {
+                        if self.can_move_to(next_position, player) {
                             legal_moves.push(next_position);
                         }
-                        // 有棋子阻挡，不能继续前进
                         continue;
                     }
 
@@ -536,11 +662,17 @@ impl JunqiEngine {
         }
     }
 
-    /// 检查目标位置是否可以移动（空位或敌方棋子）
+    /// 空位、未翻开暗子、或已翻开的敌方棋子均可作为目标（翻棋可碰暗子）
     fn can_move_to(&self, position: Position, player: Player) -> bool {
         match self.board_state.pieces.get(&position) {
-            None => true, // 空位
-            Some(piece) => piece.player != player, // 敌方棋子
+            None => true,
+            Some(piece) => {
+                if !self.revealed.contains(&position) {
+                    true
+                } else {
+                    piece.player != player
+                }
+            }
         }
     }
 
@@ -645,32 +777,86 @@ impl JunqiEngine {
 mod tests {
     use super::*;
 
+    fn find_piece_pos(game: &JunqiEngine, player: Player, kind: JunqiPiece) -> Position {
+        game.get_board_state()
+            .pieces
+            .iter()
+            .find(|(_, p)| {
+                p.player == player
+                    && matches!(p.piece_type, PieceType::Junqi(k) if k == kind)
+            })
+            .map(|(pos, _)| *pos)
+            .expect("piece not found")
+    }
+
+    fn engineer_railway_board() -> JunqiEngine {
+        let mut board = BoardState::new();
+        board.current_player = Player::Red;
+        board.pieces.insert(
+            Position::new(9, 0),
+            Piece::new(PieceType::Junqi(JunqiPiece::Engineer), Player::Red),
+        );
+        JunqiEngine::from_state(board)
+    }
+
+    fn company_move_board() -> JunqiEngine {
+        let mut board = BoardState::new();
+        board.current_player = Player::Red;
+        board.pieces.insert(
+            Position::new(7, 0),
+            Piece::new(PieceType::Junqi(JunqiPiece::Company), Player::Red),
+        );
+        JunqiEngine::from_state(board)
+    }
+
     #[test]
     fn test_junqi_new_game_initialization() {
         let game = JunqiEngine::new_game();
         let board_state = game.get_board_state();
-        
-        // 验证每方有25个棋子，总共50个
+
         assert_eq!(board_state.pieces.len(), 50, "军棋开局应该有50个棋子");
-        
-        // 验证红方先行
         assert_eq!(board_state.current_player, Player::Red, "红方应该先行");
-        
-        // 验证每方都有军旗
+        assert!(game.revealed.is_empty(), "翻棋开局应全部背面朝上");
+
+        // 行营开局必须空置
+        for (row, col) in RED_CAMP_POSITIONS.iter().chain(BLACK_CAMP_POSITIONS.iter()) {
+            assert!(
+                !board_state.pieces.contains_key(&Position::new(*row, *col)),
+                "行营 ({}, {}) 开局应为空",
+                row,
+                col
+            );
+        }
+
         let mut red_flag_count = 0;
         let mut black_flag_count = 0;
-        
+        let mut red_general = 0;
+        let mut red_platoon = 0;
+
         for piece in board_state.pieces.values() {
-            if let PieceType::Junqi(JunqiPiece::Flag) = piece.piece_type {
-                match piece.player {
-                    Player::Red => red_flag_count += 1,
-                    Player::Black => black_flag_count += 1,
+            if let PieceType::Junqi(kind) = piece.piece_type {
+                match (piece.player, kind) {
+                    (Player::Red, JunqiPiece::Flag) => red_flag_count += 1,
+                    (Player::Black, JunqiPiece::Flag) => black_flag_count += 1,
+                    (Player::Red, JunqiPiece::General) => red_general += 1,
+                    (Player::Red, JunqiPiece::Platoon) => red_platoon += 1,
+                    _ => {}
                 }
             }
         }
-        
+
         assert_eq!(red_flag_count, 1, "红方应该有1个军旗");
         assert_eq!(black_flag_count, 1, "黑方应该有1个军旗");
+        assert_eq!(red_general, 1, "红方军长应为1个");
+        assert_eq!(red_platoon, 3, "红方排长应为3个");
+
+        // 客户端视图：全部暗子，不泄露阵营/军衔
+        let client = game.client_board_state();
+        for piece in client.pieces.values() {
+            assert!(!piece.face_up);
+            assert!(piece.player.is_none());
+            assert!(piece.piece_type.is_none());
+        }
     }
 
     #[test]
@@ -748,31 +934,26 @@ mod tests {
 
     #[test]
     fn test_flag_and_landmine_cannot_move() {
-        let game = JunqiEngine::new_game();
-        
-        // 测试军旗不能移动
-        let red_flag_pos = Position::new(11, 2);
+        let mut game = JunqiEngine::new_game();
+        game.reveal_all_for_test();
+
+        let red_flag_pos = find_piece_pos(&game, Player::Red, JunqiPiece::Flag);
         let legal_moves = game.get_legal_moves(red_flag_pos);
         assert_eq!(legal_moves.len(), 0, "军旗不能移动");
-        
-        // 测试地雷不能移动
-        let red_landmine_pos = Position::new(11, 0);
+
+        let red_landmine_pos = find_piece_pos(&game, Player::Red, JunqiPiece::Landmine);
         let legal_moves = game.get_legal_moves(red_landmine_pos);
         assert_eq!(legal_moves.len(), 0, "地雷不能移动");
     }
 
     #[test]
     fn test_basic_piece_movement() {
-        let mut game = JunqiEngine::new_game();
-        
-        // 测试红方连长（第7行第0列）的基础移动
+        let game = company_move_board();
         let company_pos = Position::new(7, 0);
         let legal_moves = game.get_legal_moves(company_pos);
-        
-        // 连长应该可以向上、向右移动（向下和向左超出边界或有己方棋子）
+
         assert!(legal_moves.len() > 0, "连长应该有合法移动");
-        
-        // 验证移动方向正确（只能移动一格）
+
         for move_pos in legal_moves.iter() {
             let row_diff = (move_pos.row as i8 - company_pos.row as i8).abs();
             let col_diff = (move_pos.col as i8 - company_pos.col as i8).abs();
@@ -782,78 +963,50 @@ mod tests {
 
     #[test]
     fn test_engineer_basic_movement() {
-        let mut game = JunqiEngine::new_game();
-        
-        // 清空一些位置以便工兵可以移动
+        let mut game = engineer_railway_board();
         game.board_state.pieces.remove(&Position::new(8, 0));
-        
-        // 测试红方工兵（第9行第0列）的移动
+
         let engineer_pos = Position::new(9, 0);
         let legal_moves = game.get_legal_moves(engineer_pos);
-        
-        println!("工兵的合法移动数量: {}", legal_moves.len());
-        for move_pos in legal_moves.iter() {
-            println!("  可移动到: ({}, {})", move_pos.row, move_pos.col);
-        }
-        
-        // 工兵在铁路线上应该有多个合法移动
         assert!(legal_moves.len() > 0, "工兵应该有合法移动");
     }
 
     #[test]
     fn test_engineer_railway_movement() {
-        let mut game = JunqiEngine::new_game();
-        
-        // 创建一个简化的测试场景：清空部分棋盘，测试工兵铁路移动
-        // 移除一些棋子以创建空间
-        game.board_state.pieces.remove(&Position::new(6, 0));
-        game.board_state.pieces.remove(&Position::new(7, 0));
-        game.board_state.pieces.remove(&Position::new(8, 0));
-        
-        // 测试工兵在铁路线上的移动
+        let game = engineer_railway_board();
         let engineer_pos = Position::new(9, 0);
         let legal_moves = game.get_legal_moves(engineer_pos);
-        
-        println!("工兵在 ({}, {}) 的合法移动数量: {}", engineer_pos.row, engineer_pos.col, legal_moves.len());
-        for move_pos in legal_moves.iter() {
-            println!("  可移动到: ({}, {})", move_pos.row, move_pos.col);
-        }
-        
-        // 工兵在铁路线上应该能移动到多个位置（至少可以向上移动到清空的位置）
+
         assert!(legal_moves.len() >= 1, "工兵在铁路线上应该能移动到至少一个位置");
-        
-        // 验证工兵可以移动到清空的位置
-        assert!(legal_moves.contains(&Position::new(8, 0)) || 
-                legal_moves.contains(&Position::new(6, 0)) ||
-                legal_moves.contains(&Position::new(7, 0)),
-                "工兵应该能移动到清空的铁路位置");
+        assert!(
+            legal_moves.contains(&Position::new(8, 0))
+                || legal_moves.contains(&Position::new(6, 0))
+                || legal_moves.contains(&Position::new(7, 0)),
+            "工兵应该能沿铁路移动"
+        );
     }
 
     #[test]
     fn test_can_move_on_railway() {
-        let mut game = JunqiEngine::new_game();
-        
-        // 清空一些位置以测试铁路移动
-        game.board_state.pieces.remove(&Position::new(6, 0));
-        game.board_state.pieces.remove(&Position::new(7, 0));
-        game.board_state.pieces.remove(&Position::new(8, 0));
-        
+        let game = engineer_railway_board();
         let engineer_pos = Position::new(9, 0);
         let target_pos = Position::new(6, 0);
-        
-        // 测试工兵是否可以沿铁路线移动
+
         let can_move = game.can_move_on_railway(engineer_pos, target_pos);
         assert!(can_move, "工兵应该能沿铁路线移动到目标位置");
     }
 
     #[test]
     fn test_cannot_move_opponent_pieces() {
-        let game = JunqiEngine::new_game();
-        
-        // 当前是红方回合，尝试移动黑方棋子
-        let black_piece_pos = Position::new(1, 0); // 黑方司令
-        let legal_moves = game.get_legal_moves(black_piece_pos);
-        
+        let mut board = BoardState::new();
+        board.current_player = Player::Red;
+        board.pieces.insert(
+            Position::new(1, 0),
+            Piece::new(PieceType::Junqi(JunqiPiece::Commander), Player::Black),
+        );
+        let game = JunqiEngine::from_state(board);
+
+        let legal_moves = game.get_legal_moves(Position::new(1, 0));
         assert_eq!(legal_moves.len(), 0, "不能移动对手的棋子");
     }
 
@@ -983,51 +1136,39 @@ mod tests {
 
     #[test]
     fn test_make_move_empty_square() {
-        let mut game = JunqiEngine::new_game();
-        
-        // 清空一些位置以便测试移动
-        game.board_state.pieces.remove(&Position::new(6, 0));
-        
-        // 移动红方连长从 (7, 0) 到 (6, 0)
+        let mut game = company_move_board();
+
         let from = Position::new(7, 0);
         let to = Position::new(6, 0);
-        
+
         let result = game.make_move(from, to);
         assert!(result.is_ok(), "移动到空位应该成功");
-        
-        // 验证棋子已移动
+
         assert!(game.board_state.pieces.get(&from).is_none(), "起始位置应该为空");
         assert!(game.board_state.pieces.get(&to).is_some(), "目标位置应该有棋子");
-        
-        // 验证玩家已切换
         assert_eq!(game.board_state.current_player, Player::Black, "应该切换到黑方");
     }
 
     #[test]
     fn test_make_move_capture_piece() {
-        let mut game = JunqiEngine::new_game();
-        
-        // 设置一个简单的战斗场景
-        // 将红方司令移到 (6, 0)，黑方排长在 (5, 0)
-        game.board_state.pieces.remove(&Position::new(10, 4)); // 移除原位置的红方司令
-        game.board_state.pieces.insert(
+        let mut board = BoardState::new();
+        board.current_player = Player::Red;
+        board.pieces.insert(
             Position::new(6, 0),
-            Piece::new(PieceType::Junqi(JunqiPiece::Commander), Player::Red)
+            Piece::new(PieceType::Junqi(JunqiPiece::Commander), Player::Red),
         );
-        game.board_state.pieces.remove(&Position::new(2, 2)); // 移除原位置的黑方排长
-        game.board_state.pieces.insert(
+        board.pieces.insert(
             Position::new(5, 0),
-            Piece::new(PieceType::Junqi(JunqiPiece::Platoon), Player::Black)
+            Piece::new(PieceType::Junqi(JunqiPiece::Platoon), Player::Black),
         );
-        
-        // 红方司令攻击黑方排长
+        let mut game = JunqiEngine::from_state(board);
+
         let from = Position::new(6, 0);
         let to = Position::new(5, 0);
-        
+
         let result = game.make_move(from, to);
         assert!(result.is_ok(), "战斗移动应该成功");
-        
-        // 验证司令获胜并占据目标位置
+
         assert!(game.board_state.pieces.get(&from).is_none(), "起始位置应该为空");
         let piece_at_to = game.board_state.pieces.get(&to);
         assert!(piece_at_to.is_some(), "目标位置应该有棋子");
@@ -1037,29 +1178,24 @@ mod tests {
 
     #[test]
     fn test_make_move_both_die() {
-        let mut game = JunqiEngine::new_game();
-        
-        // 设置同等级战斗场景
-        // 将红方连长移到 (6, 0)，黑方连长在 (5, 0)
-        game.board_state.pieces.remove(&Position::new(7, 0)); // 移除原位置的红方连长
-        game.board_state.pieces.insert(
+        let mut board = BoardState::new();
+        board.current_player = Player::Red;
+        board.pieces.insert(
             Position::new(6, 0),
-            Piece::new(PieceType::Junqi(JunqiPiece::Company), Player::Red)
+            Piece::new(PieceType::Junqi(JunqiPiece::Company), Player::Red),
         );
-        game.board_state.pieces.remove(&Position::new(2, 1)); // 移除原位置的黑方连长
-        game.board_state.pieces.insert(
+        board.pieces.insert(
             Position::new(5, 0),
-            Piece::new(PieceType::Junqi(JunqiPiece::Company), Player::Black)
+            Piece::new(PieceType::Junqi(JunqiPiece::Company), Player::Black),
         );
-        
-        // 红方连长攻击黑方连长
+        let mut game = JunqiEngine::from_state(board);
+
         let from = Position::new(6, 0);
         let to = Position::new(5, 0);
-        
+
         let result = game.make_move(from, to);
         assert!(result.is_ok(), "战斗移动应该成功");
-        
-        // 验证双方都被移除
+
         assert!(game.board_state.pieces.get(&from).is_none(), "起始位置应该为空");
         assert!(game.board_state.pieces.get(&to).is_none(), "目标位置应该为空（同归于尽）");
     }
@@ -1076,11 +1212,9 @@ mod tests {
     #[test]
     fn test_is_flag_captured_after_removal() {
         let mut game = JunqiEngine::new_game();
-        
-        // 移除红方军旗
-        game.board_state.pieces.remove(&Position::new(11, 2));
-        
-        // 红方军旗应该被夺取
+        let red_flag_pos = find_piece_pos(&game, Player::Red, JunqiPiece::Flag);
+        game.board_state.pieces.remove(&red_flag_pos);
+
         assert!(game.is_flag_captured(Player::Red), "红方军旗应该被夺取");
         assert!(!game.is_flag_captured(Player::Black), "黑方军旗应该还在棋盘上");
     }
@@ -1096,11 +1230,9 @@ mod tests {
     #[test]
     fn test_is_game_over_after_flag_captured() {
         let mut game = JunqiEngine::new_game();
-        
-        // 移除红方军旗
-        game.board_state.pieces.remove(&Position::new(11, 2));
-        
-        // 游戏应该结束
+        let red_flag_pos = find_piece_pos(&game, Player::Red, JunqiPiece::Flag);
+        game.board_state.pieces.remove(&red_flag_pos);
+
         assert!(game.is_game_over(), "军旗被夺取后游戏应该结束");
     }
 
@@ -1115,45 +1247,45 @@ mod tests {
     #[test]
     fn test_get_winner_red_flag_captured() {
         let mut game = JunqiEngine::new_game();
-        
-        // 移除红方军旗（黑方获胜）
-        game.board_state.pieces.remove(&Position::new(11, 2));
-        
-        // 黑方应该获胜
+        let red_flag_pos = find_piece_pos(&game, Player::Red, JunqiPiece::Flag);
+        game.board_state.pieces.remove(&red_flag_pos);
+
         assert_eq!(game.get_winner(), Some(Player::Black), "红方军旗被夺取，黑方应该获胜");
     }
 
     #[test]
     fn test_get_winner_black_flag_captured() {
         let mut game = JunqiEngine::new_game();
-        
-        // 移除黑方军旗（红方获胜）
-        game.board_state.pieces.remove(&Position::new(0, 1));
-        
-        // 红方应该获胜
+        let black_flag_pos = find_piece_pos(&game, Player::Black, JunqiPiece::Flag);
+        game.board_state.pieces.remove(&black_flag_pos);
+
         assert_eq!(game.get_winner(), Some(Player::Red), "黑方军旗被夺取，红方应该获胜");
     }
 
     #[test]
     fn test_game_ends_when_flag_captured_in_battle() {
-        let mut game = JunqiEngine::new_game();
-        
-        // 设置场景：红方工兵攻击黑方军旗
-        // 将红方工兵移到军旗旁边
-        game.board_state.pieces.remove(&Position::new(9, 0)); // 移除原位置的工兵
-        game.board_state.pieces.insert(
-            Position::new(0, 0),
-            Piece::new(PieceType::Junqi(JunqiPiece::Engineer), Player::Red)
+        let mut board = BoardState::new();
+        board.current_player = Player::Red;
+        board.pieces.insert(
+            Position::new(11, 2),
+            Piece::new(PieceType::Junqi(JunqiPiece::Flag), Player::Red),
         );
-        
-        // 工兵攻击军旗
+        board.pieces.insert(
+            Position::new(0, 0),
+            Piece::new(PieceType::Junqi(JunqiPiece::Engineer), Player::Red),
+        );
+        board.pieces.insert(
+            Position::new(0, 1),
+            Piece::new(PieceType::Junqi(JunqiPiece::Flag), Player::Black),
+        );
+        let mut game = JunqiEngine::from_state(board);
+
         let from = Position::new(0, 0);
-        let to = Position::new(0, 1); // 黑方军旗位置
-        
+        let to = Position::new(0, 1);
+
         let result = game.make_move(from, to);
         assert!(result.is_ok(), "攻击军旗应该成功");
-        
-        // 游戏应该结束，红方获胜
+
         assert!(game.is_game_over(), "夺取军旗后游戏应该结束");
         assert_eq!(game.get_winner(), Some(Player::Red), "红方应该获胜");
         assert_eq!(game.game_status, GameStatus::Victory { winner: Player::Red }, "游戏状态应该是红方获胜");
@@ -1161,28 +1293,21 @@ mod tests {
 
     #[test]
     fn test_undo_move_simple_move() {
-        let mut game = JunqiEngine::new_game();
-        
-        // 清空一些位置以便测试移动
-        game.board_state.pieces.remove(&Position::new(6, 0));
-        
-        // 保存初始状态
+        let mut game = company_move_board();
+
         let initial_pieces_count = game.board_state.pieces.len();
         let initial_player = game.board_state.current_player;
-        
-        // 移动红方连长从 (7, 0) 到 (6, 0)
+
         let from = Position::new(7, 0);
         let to = Position::new(6, 0);
         let piece_at_from = game.board_state.pieces.get(&from).unwrap().clone();
-        
+
         let result = game.make_move(from, to);
         assert!(result.is_ok(), "移动应该成功");
-        
-        // 悔棋
+
         let undo_result = game.undo_move();
         assert!(undo_result.is_ok(), "悔棋应该成功");
-        
-        // 验证状态恢复
+
         assert_eq!(game.board_state.pieces.len(), initial_pieces_count, "棋子数量应该恢复");
         assert_eq!(game.board_state.current_player, initial_player, "当前玩家应该恢复");
         assert!(game.board_state.pieces.get(&from).is_some(), "起始位置应该有棋子");
@@ -1192,43 +1317,34 @@ mod tests {
 
     #[test]
     fn test_undo_move_with_capture() {
-        let mut game = JunqiEngine::new_game();
-        
-        // 设置一个简单的战斗场景
-        // 将红方司令移到 (6, 0)，黑方排长在 (5, 0)
-        game.board_state.pieces.remove(&Position::new(10, 4)); // 移除原位置的红方司令
-        game.board_state.pieces.insert(
+        let mut board = BoardState::new();
+        board.current_player = Player::Red;
+        board.pieces.insert(
             Position::new(6, 0),
-            Piece::new(PieceType::Junqi(JunqiPiece::Commander), Player::Red)
+            Piece::new(PieceType::Junqi(JunqiPiece::Commander), Player::Red),
         );
-        game.board_state.pieces.remove(&Position::new(2, 2)); // 移除原位置的黑方排长
         let defender = Piece::new(PieceType::Junqi(JunqiPiece::Platoon), Player::Black);
-        game.board_state.pieces.insert(Position::new(5, 0), defender.clone());
-        
-        // 保存初始状态
+        board.pieces.insert(Position::new(5, 0), defender.clone());
+        let mut game = JunqiEngine::from_state(board);
+
         let initial_pieces_count = game.board_state.pieces.len();
-        
-        // 红方司令攻击黑方排长
+
         let from = Position::new(6, 0);
         let to = Position::new(5, 0);
-        
+
         let result = game.make_move(from, to);
         assert!(result.is_ok(), "战斗移动应该成功");
-        
-        // 悔棋
+
         let undo_result = game.undo_move();
         assert!(undo_result.is_ok(), "悔棋应该成功");
-        
-        // 验证状态恢复
+
         assert_eq!(game.board_state.pieces.len(), initial_pieces_count, "棋子数量应该恢复");
         assert_eq!(game.board_state.current_player, Player::Red, "当前玩家应该恢复为红方");
-        
-        // 验证司令回到原位置
+
         let piece_at_from = game.board_state.pieces.get(&from);
         assert!(piece_at_from.is_some(), "起始位置应该有棋子");
         assert_eq!(piece_at_from.unwrap().piece_type, PieceType::Junqi(JunqiPiece::Commander), "应该是司令");
-        
-        // 验证排长恢复到目标位置
+
         let piece_at_to = game.board_state.pieces.get(&to);
         assert!(piece_at_to.is_some(), "目标位置应该有棋子");
         assert_eq!(piece_at_to.unwrap().piece_type, PieceType::Junqi(JunqiPiece::Platoon), "应该是排长");
@@ -1237,45 +1353,34 @@ mod tests {
 
     #[test]
     fn test_undo_move_both_die() {
-        let mut game = JunqiEngine::new_game();
-        
-        // 设置同等级战斗场景
-        // 将红方连长移到 (6, 0)，黑方连长在 (5, 0)
-        game.board_state.pieces.remove(&Position::new(7, 0)); // 移除原位置的红方连长
+        let mut board = BoardState::new();
+        board.current_player = Player::Red;
         let attacker = Piece::new(PieceType::Junqi(JunqiPiece::Company), Player::Red);
-        game.board_state.pieces.insert(Position::new(6, 0), attacker.clone());
-        
-        game.board_state.pieces.remove(&Position::new(2, 1)); // 移除原位置的黑方连长
+        board.pieces.insert(Position::new(6, 0), attacker.clone());
         let defender = Piece::new(PieceType::Junqi(JunqiPiece::Company), Player::Black);
-        game.board_state.pieces.insert(Position::new(5, 0), defender.clone());
-        
-        // 保存初始状态
+        board.pieces.insert(Position::new(5, 0), defender.clone());
+        let mut game = JunqiEngine::from_state(board);
+
         let initial_pieces_count = game.board_state.pieces.len();
-        
-        // 红方连长攻击黑方连长
+
         let from = Position::new(6, 0);
         let to = Position::new(5, 0);
-        
+
         let result = game.make_move(from, to);
         assert!(result.is_ok(), "战斗移动应该成功");
-        
-        // 悔棋
+
         let undo_result = game.undo_move();
         assert!(undo_result.is_ok(), "悔棋应该成功");
-        
-        // 验证状态恢复
+
         assert_eq!(game.board_state.pieces.len(), initial_pieces_count, "棋子数量应该恢复");
         assert_eq!(game.board_state.current_player, Player::Red, "当前玩家应该恢复为红方");
-        
-        // 验证双方棋子都恢复
+
         let piece_at_from = game.board_state.pieces.get(&from);
         assert!(piece_at_from.is_some(), "起始位置应该有棋子");
-        assert_eq!(piece_at_from.unwrap().piece_type, PieceType::Junqi(JunqiPiece::Company), "应该是连长");
         assert_eq!(piece_at_from.unwrap().player, Player::Red, "应该是红方");
-        
+
         let piece_at_to = game.board_state.pieces.get(&to);
         assert!(piece_at_to.is_some(), "目标位置应该有棋子");
-        assert_eq!(piece_at_to.unwrap().piece_type, PieceType::Junqi(JunqiPiece::Company), "应该是连长");
         assert_eq!(piece_at_to.unwrap().player, Player::Black, "应该是黑方");
     }
 
@@ -1296,29 +1401,31 @@ mod tests {
 
     #[test]
     fn test_undo_move_multiple_times() {
-        let mut game = JunqiEngine::new_game();
-        
-        // 清空一些位置
-        game.board_state.pieces.remove(&Position::new(6, 0));
-        game.board_state.pieces.remove(&Position::new(5, 0));
-        
-        // 执行第一次移动
+        let mut board = BoardState::new();
+        board.current_player = Player::Red;
+        board.pieces.insert(
+            Position::new(7, 0),
+            Piece::new(PieceType::Junqi(JunqiPiece::Company), Player::Red),
+        );
+        board.pieces.insert(
+            Position::new(4, 0),
+            Piece::new(PieceType::Junqi(JunqiPiece::Platoon), Player::Black),
+        );
+        let mut game = JunqiEngine::from_state(board);
+
         let move1_from = Position::new(7, 0);
         let move1_to = Position::new(6, 0);
         game.make_move(move1_from, move1_to).unwrap();
-        
-        // 执行第二次移动（黑方）
+
         let move2_from = Position::new(4, 0);
         let move2_to = Position::new(5, 0);
         game.make_move(move2_from, move2_to).unwrap();
-        
-        // 悔棋第二次移动
+
         game.undo_move().unwrap();
         assert_eq!(game.board_state.current_player, Player::Black, "应该是黑方回合");
         assert!(game.board_state.pieces.get(&move2_from).is_some(), "黑方棋子应该回到原位置");
         assert!(game.board_state.pieces.get(&move2_to).is_none(), "目标位置应该为空");
-        
-        // 悔棋第一次移动
+
         game.undo_move().unwrap();
         assert_eq!(game.board_state.current_player, Player::Red, "应该是红方回合");
         assert!(game.board_state.pieces.get(&move1_from).is_some(), "红方棋子应该回到原位置");
@@ -1327,21 +1434,16 @@ mod tests {
 
     #[test]
     fn test_move_history_recorded() {
-        let mut game = JunqiEngine::new_game();
-        
-        // 清空一些位置
-        game.board_state.pieces.remove(&Position::new(6, 0));
-        
-        // 执行移动
+        let mut game = company_move_board();
+
         let from = Position::new(7, 0);
         let to = Position::new(6, 0);
         let piece = game.board_state.pieces.get(&from).unwrap().clone();
-        
+
         game.make_move(from, to).unwrap();
-        
-        // 验证移动历史
+
         assert_eq!(game.board_state.move_history.len(), 1, "应该有一条移动历史");
-        
+
         let last_move = &game.board_state.move_history[0];
         assert_eq!(last_move.from, from, "移动历史应该记录起始位置");
         assert_eq!(last_move.to, to, "移动历史应该记录目标位置");

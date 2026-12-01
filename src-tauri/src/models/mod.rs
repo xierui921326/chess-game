@@ -4,6 +4,7 @@
 pub mod position;
 pub mod piece;
 pub mod board_state;
+pub mod client_board;
 pub mod game_status;
 pub mod move_result;
 
@@ -15,6 +16,7 @@ pub mod move_result;
 pub use position::Position;
 pub use piece::{Piece, Player, PieceType, XiangqiPiece, JunqiPiece};
 pub use board_state::{BoardState, Move};
+pub use client_board::{ClientBoardState, ClientPiece};
 pub use game_status::GameStatus;
 pub use move_result::MoveResult;
 

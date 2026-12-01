@@ -45,6 +45,7 @@ describe('数据类型定义测试', () => {
   describe('Piece', () => {
     it('应该创建象棋棋子', () => {
       const piece: Piece = {
+        face_up: true,
         piece_type: { Xiangqi: 'General' },
         player: 'Red',
       };
@@ -55,6 +56,7 @@ describe('数据类型定义测试', () => {
 
     it('应该创建军棋棋子', () => {
       const piece: Piece = {
+        face_up: true,
         piece_type: { Junqi: 'Commander' },
         player: 'Black',
       };
@@ -76,7 +78,8 @@ describe('数据类型定义测试', () => {
       
       xiangqiTypes.forEach((type) => {
         const piece: Piece = {
-          piece_type: { Xiangqi: type },
+          face_up: true,
+        piece_type: { Xiangqi: type },
           player: 'Red',
         };
         expect(piece).toBeDefined();
@@ -101,7 +104,8 @@ describe('数据类型定义测试', () => {
       
       junqiTypes.forEach((type) => {
         const piece: Piece = {
-          piece_type: { Junqi: type },
+          face_up: true,
+        piece_type: { Junqi: type },
           player: 'Black',
         };
         expect(piece).toBeDefined();
@@ -115,7 +119,8 @@ describe('数据类型定义测试', () => {
         from: { row: 0, col: 0 },
         to: { row: 1, col: 0 },
         piece: {
-          piece_type: { Xiangqi: 'Soldier' },
+          face_up: true,
+        piece_type: { Xiangqi: 'Soldier' },
           player: 'Red',
         },
         timestamp: Date.now(),
@@ -131,11 +136,13 @@ describe('数据类型定义测试', () => {
         from: { row: 0, col: 0 },
         to: { row: 1, col: 0 },
         piece: {
-          piece_type: { Xiangqi: 'Chariot' },
+          face_up: true,
+        piece_type: { Xiangqi: 'Chariot' },
           player: 'Red',
         },
         captured_piece: {
-          piece_type: { Xiangqi: 'Soldier' },
+          face_up: true,
+        piece_type: { Xiangqi: 'Soldier' },
           player: 'Black',
         },
         timestamp: Date.now(),
@@ -163,11 +170,15 @@ describe('数据类型定义测试', () => {
       const board: BoardState = {
         pieces: {
           '0,0': {
-            piece_type: { Xiangqi: 'General' },
+            face_up: true,
+            face_up: true,
+        piece_type: { Xiangqi: 'General' },
             player: 'Red',
           },
           '9,4': {
-            piece_type: { Xiangqi: 'General' },
+            face_up: true,
+            face_up: true,
+        piece_type: { Xiangqi: 'General' },
             player: 'Black',
           },
         },
@@ -256,7 +267,8 @@ describe('数据类型定义测试', () => {
         },
         game_status: { type: 'Ongoing' },
         captured_piece: {
-          piece_type: { Xiangqi: 'Soldier' },
+          face_up: true,
+        piece_type: { Xiangqi: 'Soldier' },
           player: 'Black',
         },
       };

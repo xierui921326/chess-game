@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize, Serializer, Deserializer};
 use std::collections::HashMap;
 use super::{Position, Piece, Player};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Move {
     pub from: Position,
     pub to: Position,

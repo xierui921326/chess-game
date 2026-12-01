@@ -88,6 +88,7 @@ const arbitraryPieceType = (): fc.Arbitrary<PieceType> => {
 // 生成任意 Piece
 const arbitraryPiece = (): fc.Arbitrary<Piece> => {
   return fc.record({
+    face_up: fc.constant(true),
     piece_type: arbitraryPieceType(),
     player: arbitraryPlayer(),
   });
@@ -116,6 +117,7 @@ const arbitraryPieces = (): fc.Arbitrary<Record<string, Piece>> => {
           .map(([pos, pieceType, player]) => ({
             key: `${pos.row},${pos.col}`,
             piece: {
+              face_up: true,
               piece_type: { Xiangqi: pieceType },
               player,
             } as Piece,
@@ -126,6 +128,7 @@ const arbitraryPieces = (): fc.Arbitrary<Record<string, Piece>> => {
           .map(([pos, pieceType, player]) => ({
             key: `${pos.row},${pos.col}`,
             piece: {
+              face_up: true,
               piece_type: { Junqi: pieceType },
               player,
             } as Piece,
